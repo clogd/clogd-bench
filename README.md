@@ -46,10 +46,33 @@ renders:
 python3 compare.py results/*.json
 ```
 
-Every runner times the same way: it calibrates a batch so that one round takes about 100 ms, warms
-up with one round, runs seven, and reports the median and the fastest. `--quick` uses short
-rounds, to check that a runner works. Only results from one machine compare; the comparison
-says so when they come from more than one.
+### How the runners measure
+
+Every runner times each operation the same way, and each step guards against a way a measurement
+can mislead:
+
+1. **A batch of calls, timed as a whole.** One call takes 5 to 500 ns, about what reading the
+   clock costs; over a batch of thousands to millions of calls, the clock's cost and error vanish.
+2. **Sized by time, not by count.** Batches of 1, 2, 4, … calls run until one takes an eighth of
+   100 ms; the batch is then scaled to about 100 ms. Operations differ by a factor of a million
+   (a `load` against a `may_allow`), and so do machines: this gives each the same precision in
+   the same time.
+3. **One round to warm up, not counted.** JITs compile code only after it ran many times, and
+   OPcache, CPU caches and allocators fill up; the first round measures that start, not the
+   steady state of a running application.
+4. **Seven rounds, then the median and the fastest.** Other processes, interrupts and garbage
+   collection make a round slower, rarely faster. The median ignores up to three disturbed rounds,
+   where an average would follow one; the fastest is the closest to undisturbed.
+5. **The same loop for every operation of a runner, as cheap as the language allows.** Each
+   runner goes through the 64 prepared records in the way its language does fastest: indexing
+   with `i & 63` in most, an inner loop over a list in Python, where each bytecode costs several
+   nanoseconds. Within one runner, `allows`, `may_allow` and the baseline share that loop, so
+   the factor between them is fair.
+
+Memory is measured once per scenario: it is a size, not a time. `--quick` uses rounds of 5 ms
+and three of them, to check that a runner works, not to compare. Only results from one machine
+compare; the comparison says so when they come from more than one. Comparing a pull request adds
+rounds in turns (see below).
 
 ## Running
 

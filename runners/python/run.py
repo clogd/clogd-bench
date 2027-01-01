@@ -48,8 +48,9 @@ class BenchRecord:
         return self._fields.get(path, clogd.MISSING)
 
 
-def measure(batch: Callable[[int], None], target_ns: float, rounds: int) -> dict[str, object]:
-    """Times batch, which runs an operation n times, and returns nanoseconds per operation.
+def measure(batch: Callable[[int], None], target_ns: float, rounds: int, per_call: int = 1) -> dict[str, object]:
+    """Times batch, which runs an operation per_call times for each of n, and returns nanoseconds
+    per operation.
 
     The batch size is calibrated so that one round takes about target_ns; the result is the median
     and the fastest of rounds rounds, after one round to warm up.
@@ -68,12 +69,12 @@ def measure(batch: Callable[[int], None], target_ns: float, rounds: int) -> dict
     for _ in range(rounds):
         t = time.perf_counter_ns()
         batch(n)
-        times.append((time.perf_counter_ns() - t) / n)
+        times.append((time.perf_counter_ns() - t) / (n * per_call))
     times.sort()
     return {
         "ns_median": round(times[rounds // 2], 2),
         "ns_min": round(times[0], 2),
-        "iterations": n,
+        "iterations": n * per_call,
         "rounds": rounds,
     }
 
@@ -172,10 +173,11 @@ def main() -> int:
         # Measured before the timings, and with tracemalloc off while they run.
         memory = {"scenario": name, "operation": "memory", "bytes": held_bytes(load)}
 
-        # 64 records, repeated from the scenario's, so that i & 63 picks one.
+        # 64 records, repeated from the scenario's. The timed loops go through them in an inner loop
+        # over a list, which CPython runs in C, and count in a local: indexing with i & 63 and adding
+        # to the nonlocal sink per record cost more than a plain level check.
         recs = [records[i % len(records)] for i in range(64)]
-        levels = [r.level() for r in recs]
-        channels = [r.channel() for r in recs]
+        pairs = [(r.level(), r.channel()) for r in recs]
 
         def time_load(n: int, load: Callable[[], clogd.Config] = load) -> None:
             nonlocal sink
@@ -186,24 +188,29 @@ def main() -> int:
             n: int, allows: Callable[[BenchRecord], bool] = f.allows, recs: list[BenchRecord] = recs
         ) -> None:
             nonlocal sink
-            for i in range(n):
-                if allows(recs[i & 63]):
-                    sink += 1
+            passed = 0
+            for _ in range(n):
+                for r in recs:
+                    if allows(r):
+                        passed += 1
+            sink += passed
 
         def time_may_allow(
-            n: int,
-            may: Callable[[int, str], bool] = f.may_allow,
-            levels: list[int] = levels,
-            channels: list[str] = channels,
+            n: int, may: Callable[[int, str], bool] = f.may_allow, pairs: list[tuple[int, str]] = pairs
         ) -> None:
             nonlocal sink
-            for i in range(n):
-                if may(levels[i & 63], channels[i & 63]):
-                    sink += 1
+            passed = 0
+            for _ in range(n):
+                for level, channel in pairs:
+                    if may(level, channel):
+                        passed += 1
+            sink += passed
 
         results.append({"scenario": name, "operation": "load", **measure(time_load, target_ns, rounds)})
-        results.append({"scenario": name, "operation": "allows", **measure(time_allows, target_ns, rounds)})
-        results.append({"scenario": name, "operation": "may_allow", **measure(time_may_allow, target_ns, rounds)})
+        results.append({"scenario": name, "operation": "allows", **measure(time_allows, target_ns, rounds, 64)})
+        results.append(
+            {"scenario": name, "operation": "may_allow", **measure(time_may_allow, target_ns, rounds, 64)}
+        )
         if baseline is not None:
             thresholds: dict[str, int] = baseline["channels"]
             fallback: int = baseline["default"]
@@ -212,16 +219,20 @@ def main() -> int:
                 n: int,
                 thresholds: dict[str, int] = thresholds,
                 fallback: int = fallback,
-                levels: list[int] = levels,
-                channels: list[str] = channels,
+                pairs: list[tuple[int, str]] = pairs,
             ) -> None:
                 nonlocal sink
                 get = thresholds.get
-                for i in range(n):
-                    if levels[i & 63] >= get(channels[i & 63], fallback):
-                        sink += 1
+                passed = 0
+                for _ in range(n):
+                    for level, channel in pairs:
+                        if level >= get(channel, fallback):
+                            passed += 1
+                sink += passed
 
-            results.append({"scenario": name, "operation": "baseline", **measure(time_baseline, target_ns, rounds)})
+            results.append(
+                {"scenario": name, "operation": "baseline", **measure(time_baseline, target_ns, rounds, 64)}
+            )
         results.append(memory)
 
     if failures:
