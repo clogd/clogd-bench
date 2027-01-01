@@ -82,11 +82,15 @@ CLOGD_PHP_DIR=../clogd-php CLOGD_RUST_DIR=../clogd-rust ./bench.sh  # checkouts 
 `CLOGD_JS_DIR`, `CLOGD_GO_DIR`, `CLOGD_PYTHON_DIR` and `CLOGD_JAVA_DIR` name the checkouts of
 clogd-js, clogd-go, clogd-python and clogd-java.
 
-PHP runs with OPcache, as in production. Each runner also runs on its own, from its directory:
+PHP runs with OPcache and without JIT, as in production: PHP 8.4 and later disable JIT by
+default, and earlier versions give it no buffer. `CLOGD_PHP_JIT=tracing` (or another JIT mode)
+turns it on, to see what it changes; the result's runtime says which it was.
+
+Each runner also runs on its own, from its directory:
 
 | Runner | Directory | Command |
 | --- | --- | --- |
-| PHP | `runners/php` | `composer install`, then `php -d opcache.enable_cli=1 run.php` |
+| PHP | `runners/php` | `composer install`, then `php -d opcache.enable_cli=1 -d opcache.jit=disable run.php` |
 | Rust | `runners/rust` | `cargo run --release --` |
 | JavaScript | `runners/js` | build clogd-js (`npm ci && npm run build`), `npm install`, then `node --expose-gc run.mjs` |
 | Go | `runners/go` | `go build -o clogd-bench . && ./clogd-bench` |

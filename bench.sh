@@ -17,6 +17,7 @@
 #   CLOGD_JAVA_DIR  a checkout of clogd-java to use instead of implementations/clogd-java
 #   CLOGD_PHP_REF, CLOGD_RUST_REF, CLOGD_JS_REF, CLOGD_GO_REF, CLOGD_PYTHON_REF, CLOGD_JAVA_REF
 #                   the branch or tag to clone (default: the default branch)
+#   CLOGD_PHP_JIT   run PHP with JIT in this mode, such as tracing (default: without JIT)
 #   CARGO_TARGET_DIR  where Cargo builds the Rust runner (default: runners/rust/target)
 #   PHP_IMAGE, COMPOSER_IMAGE, RUST_IMAGE, NODE_IMAGE, GO_IMAGE, JAVA_IMAGE, PYTHON_IMAGE
 #                   the images for --docker; PYTHON_IMAGE also runs the Python runner
@@ -87,9 +88,18 @@ real() {
 mkdir -p results
 written=
 
-# PHP runs with OPcache, as in production; images and builds without it built in load it.
+# PHP runs with OPcache and without JIT, as in production (PHP 8.4 and later disable JIT by
+# default, earlier versions give it no buffer); images and builds without OPcache built in load it.
+# CLOGD_PHP_JIT turns JIT on in that mode, such as tracing or function.
+php_jit="-d opcache.jit=disable"
+if [ -n "${CLOGD_PHP_JIT:-}" ]; then
+    case $CLOGD_PHP_JIT in
+        *[!a-z0-9]*) say "CLOGD_PHP_JIT: use a JIT mode such as tracing or function."; exit 2 ;;
+    esac
+    php_jit="-d opcache.jit=$CLOGD_PHP_JIT -d opcache.jit_buffer_size=64M"
+fi
 # shellcheck disable=SC2016 # expanded by the sh that runs it
-php_script='ext=; php -m | grep -qx "Zend OPcache" || ext="-d zend_extension=opcache"; exec php $ext -d opcache.enable_cli=1 run.php "$@"'
+php_script='ext=; php -m | grep -qx "Zend OPcache" || ext="-d zend_extension=opcache"; exec php $ext -d opcache.enable_cli=1 '"$php_jit"' run.php "$@"'
 
 if wants php; then
     if [ -z "$docker" ] && ! { has php && has composer; }; then
